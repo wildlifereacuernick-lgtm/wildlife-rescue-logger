@@ -1,0 +1,79 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#1f4d36"><title>Wildlife Rescue Register</title>
+<style>
+:root{--g:#1f4d36;--a:#e9a23b;--bg:#eef3e8;--c:#fff;--t:#17251c;--l:#c8d5c2}
+*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--t)}
+header{background:var(--g);color:#fff;padding:14px 16px;border-bottom:6px solid var(--a)}h1{margin:0;font:700 1.4rem Georgia,serif}
+nav{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px}main{max-width:900px;margin:auto;padding:0 12px 40px}
+button{font:inherit;padding:10px 14px;border:1px solid var(--g);border-radius:8px;background:var(--c);color:var(--g);cursor:pointer}
+button.on,button.p{background:var(--g);color:#fff}
+form,.r,.box{background:var(--c);border:1px solid var(--l);border-radius:12px;padding:14px;margin-bottom:12px}
+.f{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px}
+label{display:block;font-size:.9rem}input,select,textarea{width:100%;font:inherit;padding:9px;border:1px solid var(--l);border-radius:8px;background:#fff}
+.r{border-left:6px solid var(--a);overflow-wrap:anywhere}.r button{padding:4px 10px;margin:8px 6px 0 0}
+</style></head><body>
+<header><h1>🐾 Wildlife Rescue Register</h1><div id="st"></div></header><nav id="nav"></nav><main id="main"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
+<script>
+// 1. PASTE YOUR SUPABASE DETAILS HERE
+const SUPABASE_URL="https://jxlotfeehuookjyhnynp.supabase.co";  // https://xxxx.supabase.co
+const SUPABASE_KEY="sb_publishable_Ku_-JkECFYW-43wpeOWjtA_qWO_PVxK";  // publishable (or anon) key. Never the secret key.
+
+const T={
+rescue:{n:"Rescues",f:[["rescuer","Rescuer name"],["species","Species rescued"],["place","Place of rescue"],["date","Date","date"],["time","Time","time"],["caller","Caller name"],["phone","Caller contact number","tel"]]},
+medical:{n:"Medical handover",f:[["caseid","Case ID"],["date","Handover date","date"],["time","Handover time","time"],["to","Organization or person"],["species","Species"],["status","Status",["Handed over","Under treatment","Recovered","Released","Died"]],["details","Additional details","area"]]},
+cage:{n:"Cages and traps",f:[["person","Person name"],["phone","Phone number","tel"],["date","Date","date"],["place","Place"],["kind","Type of cage or trap"],["qty","Quantity","number"],["status","Status",["In use","Returned"]]]},
+stock:{n:"Inventory",f:[["kind","Type of cage or trap"],["total","Total owned","number"]]}};
+const $=s=>document.querySelector(s),esc=v=>String(v??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const load=(k,d)=>{try{return JSON.parse(localStorage[k])}catch{return d}};
+const save=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch{alert("Device storage is full or blocked. This change is not saved.")}};
+let db=load("wr_db",{}),ses=load("wr_ses",null),tab="rescue",edit=null,busy=false,q="",msg="";
+const cloud=!!(SUPABASE_URL&&SUPABASE_KEY),today=()=>new Date().toLocaleDateString("en-CA");
+const list=t=>Object.values(db).filter(r=>r.type===t&&!r.deleted).sort((a,b)=>((b.data.date||"")+(b.data.time||"")).localeCompare((a.data.date||"")+(a.data.time||"")));
+function status(){const p=Object.values(db).filter(r=>r.dirty).length;$("#st").textContent=!cloud?"Saved on this device only (database not connected)":(navigator.onLine?"Online":"Offline")+", "+p+" waiting to sync. "+msg}
+async function api(path,opt={}){const r=await fetch(SUPABASE_URL+path,{...opt,headers:{apikey:SUPABASE_KEY,"Content-Type":"application/json",...(ses&&!path.startsWith("/auth")?{Authorization:"Bearer "+ses.access_token}:{}),...opt.headers}});
+const x=await r.text(),j=x?JSON.parse(x):null;if(!r.ok)throw Object.assign(Error(j.message||j.msg||j.error_description||r.status),{status:r.status});return j}
+async function token(grant,body){const j=await api("/auth/v1/token?grant_type="+grant,{method:"POST",body:JSON.stringify(body)});ses={access_token:j.access_token,refresh_token:j.refresh_token,exp:Date.now()+(j.expires_in-60)*1000};save("wr_ses",ses)}
+async function sync(){if(!cloud||!ses||!navigator.onLine||busy)return status();busy=true;
+try{if(Date.now()>ses.exp)await token("refresh_token",{refresh_token:ses.refresh_token});
+const out=Object.values(db).filter(r=>r.dirty);
+if(out.length){await api("/rest/v1/records",{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},body:JSON.stringify(out.map(({dirty,...r})=>r))});out.forEach(r=>{if(db[r.id]===r)delete r.dirty})}
+let all=[],page;do{page=await api("/rest/v1/records?select=id,type,data,deleted&order=id&limit=1000&offset="+all.length);all.push(...page)}while(page.length);
+const next={};all.forEach(r=>next[r.id]=r);Object.values(db).filter(r=>r.dirty).forEach(r=>next[r.id]=r);db=next;save("wr_db",db);msg="Synced "+new Date().toLocaleTimeString();
+if(!edit&&!document.activeElement.matches("input,select,textarea"))if(!$("form")||![...$("form").elements].some(e=>e.value&&e.value!==e.dataset.v))render()}
+catch(e){msg="Sync problem: "+e.message;if(e.status===400&&/token/i.test(e.message)){ses=null;save("wr_ses",ses);render()}}
+busy=false;status()}
+function put(r){db[r.id]={...r,dirty:true};save("wr_db",db);sync()}
+function field([k,l,t],v){v=v??(t==="date"?today():t==="time"?new Date().toTimeString().slice(0,5):k==="caseid"?"C-"+Date.now().toString(36).toUpperCase():k==="qty"?1:Array.isArray(t)?t[0]:"");
+const at=`name="${k}" data-v="${esc(v)}"`;return `<label>${l}${Array.isArray(t)?`<select ${at}>${t.map(o=>`<option ${o===v?"selected":""}>${o}</option>`).join("")}</select>`:t==="area"?`<textarea ${at} rows="3">${esc(v)}</textarea>`:`<input ${at} type="${t||"text"}" value="${esc(v)}" ${t==="number"?'min="0"':""} required ${k==="kind"?'list="kinds"':""}>`}</label>`}
+function render(){const login=cloud&&!ses;
+$("#nav").innerHTML=login?"":[...Object.entries(T).map(([k,v])=>[k,v.n]),["report","Reports"]].map(([k,n])=>`<button class="${k===tab?"on":""}" data-tab="${k}">${n}</button>`).join("")+(cloud?'<button data-out="1">Sign out</button>':"");
+if(login)$("#main").innerHTML='<form id="login"><div class="f"><label>Email<input name="email" type="email" required></label><label>Password<input name="password" type="password" required></label></div><button class="p">Sign in</button></form>';
+else if(tab==="report")$("#main").innerHTML=`<div class="box"><div class="f"><label>Report<select id="rt">${Object.entries(T).slice(0,3).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join("")}</select></label><label>Period<select id="per"><option value="month">Monthly</option><option value="week">Weekly</option><option value="year">Yearly</option><option value="custom">Custom dates</option></select></label><label>From (or any date in the week, month or year)<input type="date" id="from" value="${today()}"></label><label>To (custom only)<input type="date" id="to" value="${today()}"></label></div><button class="p" data-pdf="1">Download PDF</button></div>`;
+else{const e=edit?db[edit].data:{};$("#main").innerHTML=`<form id="entry"><div class="f">${T[tab].f.map(f=>field(f,e[f[0]])).join("")}</div><datalist id="kinds">${list("stock").map(r=>`<option value="${esc(r.data.kind)}">`).join("")}</datalist><button class="p">${edit?"Save changes":"Save record"}</button> ${edit?'<button type="button" data-tab="'+tab+'">Cancel</button>':""}</form><input id="q" placeholder="Search ${T[tab].n.toLowerCase()}" value="${esc(q)}"><p></p><div id="rows"></div>`;rows()}
+status()}
+function rows(){const l=list(tab).filter(r=>JSON.stringify(r.data).toLowerCase().includes(q.toLowerCase()));
+$("#rows").innerHTML=l.map(r=>{let x="";if(tab==="stock"){const u=list("cage").filter(c=>c.data.status==="In use"&&c.data.kind.trim().toLowerCase()===r.data.kind.trim().toLowerCase()).reduce((s,c)=>s+ +c.data.qty,0);x=`<br><b>In use: ${u}, available: ${r.data.total-u}</b>`}
+return `<div class="r">${T[tab].f.map(([k,n])=>`<div>${n}: <b>${esc(r.data[k])}</b></div>`).join("")}${x}<button data-edit="${r.id}">Edit</button><button data-del="${r.id}">Delete</button></div>`}).join("")||"<p>No records yet. Fill in the form above to add one.</p>"}
+function pdf(){const t=$("#rt").value,p=$("#per").value;let a=$("#from").value,b=$("#to").value;if(!a)return alert("Choose a date.");
+const d=new Date(a+"T12:00"),iso=x=>x.toLocaleDateString("en-CA"),y=d.getFullYear(),m=d.getMonth();
+if(p==="week"){d.setDate(d.getDate()-(d.getDay()+6)%7);a=iso(d);d.setDate(d.getDate()+6);b=iso(d)}
+if(p==="month"){a=iso(new Date(y,m,1));b=iso(new Date(y,m+1,0))}if(p==="year"){a=y+"-01-01";b=y+"-12-31"}
+const l=list(t).filter(r=>r.data.date>=a&&r.data.date<=b).reverse(),doc=new jspdf.jsPDF({orientation:"landscape"}),count={};
+l.forEach(r=>count[r.data.species||r.data.kind]=(count[r.data.species||r.data.kind]||0)+(+r.data.qty||1));
+doc.text(`${T[t].n} report: ${a} to ${b}`,14,14);doc.setFontSize(10);doc.text(`Records: ${l.length}`,14,21);
+doc.autoTable({startY:25,head:[T[t].f.map(f=>f[1])],body:l.map(r=>T[t].f.map(f=>r.data[f[0]]??"")),headStyles:{fillColor:[31,77,54]},styles:{fontSize:8}});
+doc.autoTable({head:[[t==="cage"?"Type":"Species","Total"]],body:Object.entries(count),headStyles:{fillColor:[31,77,54]}});doc.save(`${t}-${a}-to-${b}.pdf`)}
+document.onclick=e=>{const d=e.target.dataset;if(d.tab){tab=d.tab;edit=null;q="";render()}
+if(d.edit){edit=d.edit;render();scrollTo(0,0)}
+if(d.del&&confirm("Delete this record?")){put({...db[d.del],deleted:true});render()}
+if(d.pdf)pdf();
+if(d.out){if(Object.values(db).some(r=>r.dirty))return alert("Connect to the internet and let records sync before signing out.");db={};ses=null;save("wr_db",db);save("wr_ses",ses);render()}};
+document.oninput=e=>{if(e.target.id==="q"){q=e.target.value;rows()}};
+document.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));
+if(e.target.id==="login"){try{await token("password",v);render();sync()}catch(x){alert("Sign in failed: "+x.message)}return}
+put({id:edit||crypto.randomUUID(),type:tab,data:v,deleted:false});edit=null;render()};
+addEventListener("online",sync);addEventListener("offline",status);setInterval(sync,30000);
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+render();sync();
+</script></body></html>
